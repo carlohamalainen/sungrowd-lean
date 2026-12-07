@@ -82,8 +82,8 @@ def connect (addr : SocketAddress) (unit : UInt8) (deadline : Nat) (debug : Bool
 
   return { sock, unit, deadline, debug, tx := ← IO.mkRef 0 }
 
-partial def Client.recvExact (c : Client) (n : Nat) (acc : ByteArray := .empty) : M ByteArray := do
-  if acc.size ≥ n then return acc
+def Client.recvExact (c : Client) (n : Nat) (acc : ByteArray := .empty) : M ByteArray := do
+  if _hacc : acc.size ≥ n then return acc
 
   let remaining ← c.remainingMs
   if remaining == 0 then throw .timeout
@@ -105,15 +105,23 @@ partial def Client.recvExact (c : Client) (n : Nat) (acc : ByteArray := .empty) 
   The contract on Selector.registerFn is that data is never consumed from the source
   unless its waiter has won. In contrast, Async.race just abandons whichever loses.
   -/
-  let chunk : Except Error ByteArray ← guardIO <| Selectable.one #[
-    .case (c.sock.recvSelector (n - acc.size).toUInt64) fun
-      | some bytes => pure (if bytes.size == 0 then .error .closed else .ok bytes)
-      | none => pure (.error .closed),
+  let chunk : Except Error ByteArray ← guardIO <| Selectable.one 
+    #[ .case (c.sock.recvSelector (n - acc.size).toUInt64) fun
+        | some bytes => pure (.ok bytes)
+        | none => pure (.error .closed)
+     , .case (← Selector.sleep (msOffset remaining)) fun _ => pure (.error .timeout)
+     ]
 
-    .case (← Selector.sleep (msOffset remaining)) fun _ => pure (.error .timeout)
-  ]
+  let bytes ← ofExcept chunk
 
-  c.recvExact n (acc ++ (← ofExcept chunk))
+  if _hb : bytes.size = 0 
+    then throw .closed 
+    else c.recvExact n (acc ++ bytes)
+
+  termination_by n - acc.size
+  decreasing_by
+    simp [ByteArray.size_append]
+    omega 
 
 def Client.request (c : Client) (pdu : ByteArray) : M ByteArray := do
   let tx ← c.tx.modifyGet fun t => (t, t + 1)
