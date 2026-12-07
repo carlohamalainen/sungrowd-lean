@@ -146,24 +146,34 @@ def Daemon.setControl (d : Daemon) (v : Vector UInt16 3) : IO Unit := do
 /-- Go's `applyControl`: converge the inverter to `desired`, skipping I/O while the cached
 registers already do what it asks (`heldBy`) and are under `controlReconcileMs` old. -/
 def Daemon.applyControl (d : Daemon) (desired : ControlRegisters) (reason : String) : IO Unit := do
-  let want := desired.toRaw
+  -- Registers are in the desired state and we are within our cache window, so nothing to do.
   if let some (v, at_) := (← d.shared.get).control then
     if desired.heldBy v && (← IO.monoMsNow) < at_ + controlReconcileMs then
       d.log.debug "control registers already correct (cached)" [("reason", reason)]
       return
+
+  -- Otherwise, read the current state of the control registers.
   let current ← match ← (d.readControl).run.block with
     | .ok v    => pure v
     | .error e =>
       d.log.error "apply control failed" [("reason", reason), ("err", toString e)]
       return
+
+  -- Update our cached value and timestamp.
   d.setControl current
+
+  -- Registers are in the desired state, nothing to do.
   if desired.heldBy current then
     d.log.debug "control registers already correct" [("reason", reason), ("current", showRaw current)]
     return
+
+  -- Without --apply we don't do anything.
   if !d.args.apply then
     d.log.info "would change control registers (no --apply)"
       [("reason", reason), ("from", showRaw current), ("to", toString desired)]
     return
+
+  -- Finally, we actually want to write new control registers.
   d.log.info "changing control registers"
     [("reason", reason), ("from", showRaw current), ("to", toString desired)]
   let op ← match ← (d.withConn fun c => guardIO (safeWriteControl c desired)).run.block with
@@ -172,10 +182,13 @@ def Daemon.applyControl (d : Daemon) (desired : ControlRegisters) (reason : Stri
       -- Couldn't connect: still an attempt, so still audited.
       pure { recordedAt := ← Std.Time.Timestamp.now, before := none, intended := desired,
              after := none, outcome := .notSent e }
-  -- Audit every attempt, as Go does.
+
+  -- Audit every attempt.
+  let want := desired.toRaw
   d.log.debug "control write" [("op", (Lean.toJson op).compress)]
   try discard <| d.store.insertControlWrite op
   catch e => d.log.error "could not record control write" [("err", toString e)]
+
   match op.outcome with
   | .ok | .noOp =>
     d.setControl (op.after.getD want)
@@ -262,8 +275,10 @@ def Daemon.loop (d : Daemon) : IO Unit := do
     let waiter ← Signal.Waiter.mk sig (repeating := false)
     discard waiter.wait
     return (name, waiter)
+
   let mut w : Worker := {}
   let mut next ← IO.monoMsNow
+
   repeat
     w ← try d.handle w catch e => do
       d.log.error "tick failed" [("err", toString e)]
@@ -271,6 +286,7 @@ def Daemon.loop (d : Daemon) : IO Unit := do
     let now ← IO.monoMsNow
     while next ≤ now do next := next + tickIntervalMs
     -- Wait for the next tick, a wake, or a signal (which a one-shot waiter keeps until checked).
+    -- TODO this is much more complicated than the equivalent in Go.
     let wait : Async (Option String) := do
       Selectable.one <|
         #[.case (← Selector.sleep (msOffset (next - now))) fun _ => pure none,
