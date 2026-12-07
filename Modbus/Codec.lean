@@ -86,8 +86,13 @@ def Header.encode (h : Header) : ByteArray :=
 def Header.size : Nat := 7
 
 def Header.decode (b : ByteArray) : Option Header :=
-  if b.size < Header.size then none
-  else some { tx := getU16! b 0, protocol := getU16! b 2, length := getU16! b 4, unit := b[6]! }
+  if h_eq : b.size = Header.size then
+    some { tx       := getU16 b 0 (by simp [h_eq, Header.size]),
+           protocol := getU16 b 2 (by simp [h_eq, Header.size]),
+           length   := getU16 b 4 (by simp [h_eq, Header.size]),
+           unit     := b[6]'(by simp [h_eq, Header.size])
+         }
+  else none
 
 theorem Header.size_encode (h : Header) : h.encode.size = Header.size := by
   simp [Header.encode, putU16]
