@@ -119,25 +119,25 @@ the wire, whatever the policy computes. The policy's adaptive command carries
 
 Check:
 
-- [ ] `grep -n "writeMultipleRegisters" -r Modbus Sungrowd Main.lean` finds only the definition
+- [x] `grep -n "writeMultipleRegisters" -r Modbus Sungrowd Main.lean` finds only the definition
       and `safeWriteControl`.
-- [ ] `grep -n "safeWriteControl" -r Sungrowd Main.lean` finds only the three paths above.
-- [ ] Each of the three paths writes only when you asked: `write` (an explicit command),
+- [x] `grep -n "safeWriteControl" -r Sungrowd Main.lean` finds only the three paths above.
+- [x] Each of the three paths writes only when you asked: `write` (an explicit command),
       `tick --apply`, `run --apply`. Follow `args.apply` in `tickMain` and `applyControl`.
-- [ ] `ForcedPower.ofWatts?` (`Control.lean:100`) rejects anything over `maxForcedPowerW`, and
+- [x] `ForcedPower.ofWatts?` (`Control.lean:100`) rejects anything over `maxForcedPowerW`, and
       that constant (`Control.lean:77`, 5000) is what you want for this inverter. Go's default is
       5.8 kW (`SUNGROWD_MAX_FORCED_POWER_KW`); this port has no such setting, so 5000 W is a hard
       limit.
-- [ ] `heldBy` (`Control.lean:203`) can only *skip* a write when the inverter already behaves
+- [x] `heldBy` (`Control.lean:203`) can only *skip* a write when the inverter already behaves
       as asked; registers we can't decode (e.g. EMS mode 3) are never "held", so we write.
       `heldBy_toRaw` proves registers we wrote and read back exactly count as held.
-- [ ] The daemon's control cache (`applyControl`, `controlReconcileMs` 30 s) can skip a read,
+- [x] The daemon's control cache (`applyControl`, `controlReconcileMs` 30 s) can skip a read,
       never a needed write: it only skips when the cached registers already `heldBy` the
       decision.
-- [ ] **The HTTP API can change what the daemon does** (`/control/*`, `/ui/action/*`), and the
+- [x] **The HTTP API can change what the daemon does** (`/control/*`, `/ui/action/*`), and the
       server listens on `0.0.0.0:9180` with no authentication, as Go's does. Anyone on the LAN
       can set an override. Decide whether that's acceptable (it was for Go).
-- [ ] Shutdown (`Daemon.loop`) leaves the inverter as it is, even mid-override (Go does the
+- [x] Shutdown (`Daemon.loop`) leaves the inverter as it is, even mid-override (Go does the
       same). A forced charge keeps going until something changes it.
 
 **Notes**
@@ -157,7 +157,7 @@ Read: `Codec.lean` top to bottom, then `Client.request` (`Client.lean:118`) and
 
 Check:
 
-- [ ] The `!` lookups can't panic: `Header.decode` (`Codec.lean:88`) checks
+- [x] The `!` lookups can't panic: `Header.decode` (`Codec.lean:88`) checks
       `b.size < Header.size` first; `checkResponse` (`Codec.lean:116`) checks
       `body.size == 0` and `body.size < 2`; `checkResponse pdu[0]!` (`Client.lean:151`) indexes
       our own request PDU, never empty. *Optional exercise:* replace them with `b[i]'h` and
