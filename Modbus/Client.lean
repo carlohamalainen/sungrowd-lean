@@ -105,7 +105,7 @@ def Client.recvExact (c : Client) (n : Nat) (acc : ByteArray := .empty) : M Byte
   The contract on Selector.registerFn is that data is never consumed from the source
   unless its waiter has won. In contrast, Async.race just abandons whichever loses.
   -/
-  let chunk : Except Error ByteArray ← guardIO <| Selectable.one 
+  let chunk : Except Error ByteArray ← guardIO <| Selectable.one
     #[ .case (c.sock.recvSelector (n - acc.size).toUInt64) fun
         | some bytes => pure (.ok bytes)
         | none => pure (.error .closed)
@@ -114,14 +114,14 @@ def Client.recvExact (c : Client) (n : Nat) (acc : ByteArray := .empty) : M Byte
 
   let bytes ← ofExcept chunk
 
-  if _hb : bytes.size = 0 
-    then throw .closed 
+  if _hb : bytes.size = 0
+    then throw .closed
     else c.recvExact n (acc ++ bytes)
 
   termination_by n - acc.size
   decreasing_by
     simp [ByteArray.size_append]
-    omega 
+    omega
 
 def Client.request (c : Client) (pdu : ByteArray) : M ByteArray := do
   let tx ← c.tx.modifyGet fun t => (t, t + 1)
@@ -144,19 +144,45 @@ def Client.request (c : Client) (pdu : ByteArray) : M ByteArray := do
 
   let len := hdr.length.toNat
 
-  unless 2 ≤ len && len ≤ 254 do
-    throw <| .protocol s!"bad MBAP length {len}"
+  if hlen : 2 ≤ len ∧ len ≤ 254
+    then
+      /-
+      The MBAP length field counts every byte *after itself*.
 
-  /-
-  The MBAP length field counts every byte *after itself*.
+      In other words, length counts the 'unit' byte, which the header
+      has already consumed.
+      -/
 
-  In other words, length counts the 'unit' byte, which the header
-  has already consumed.
-  -/
-  let body ← c.recvExact (len - 1)
-  c.trace s!"RX {hex hdrBytes} | {hex body}   mbap tx={hdr.tx} len={len} unit={hdr.unit}"
+      -- Subtraction of Nats truncates; here we check that our `len` won't truncate.
+      have : len - 1 + 1 = len := by omega
 
-  ofExcept <| checkResponse pdu[0]! body
+      -- A different idea is to match len with k + 1 so that there is no
+      -- subtraction at all:
+      --
+      -- structure BodyLen (len : Nat) where
+      --   k   : Nat
+      --   hk  : k + 1 = len
+      --   hlo : 1 ≤ k
+      --   hhi : k ≤ 253
+      --
+      -- then we would do something like
+      --
+      -- def BodyLen.ofLen? : (len : Nat) → Option (BodyLen len)
+      --   | k + 1 => if h : 1 ≤ k ∧ k ≤ 253 then some ⟨k, rfl, h.1, h.2⟩ else none
+      --   | 0     => none
+      --
+      -- and then
+      --   let some b := BodyLen.ofLen? len | throw <| .protocol s!"bad MBAP length {len}"
+      --   let body ← c.recvExact b.k
+
+      let body ← c.recvExact (len - 1)
+      c.trace s!"RX {hex hdrBytes} | {hex body}   mbap tx={hdr.tx} len={len} unit={hdr.unit}"
+
+      ofExcept <| checkResponse pdu[0]! body
+
+    else
+      throw <| .protocol s!"bad MBAP length {len}"
+
 
 def Client.readRegisters (c : Client) (fc : UInt8) (addr : UInt16) (n : Nat)
   (_hn : ValidReadQuantity n := by first | omega | decide) : M (Vector UInt16 n) := do
