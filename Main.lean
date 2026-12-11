@@ -10,6 +10,7 @@ import Std.Data.HashMap
 import Std.Http
 
 open Std Async
+open Std.Http
 open Modbus
 open Sungrowd
 open Sungrowd.Control
@@ -264,8 +265,8 @@ def runMain (host : String) (port : UInt16) (debug : Bool) (args : RunArgs) : IO
     log.info s!"solcast disabled ({solcastKeyEnvVar} and {solcastResourceEnvVar} not set)"
   let api : Api := { shared := d.shared, thresholdS, dbPath, fuse, log, wake := d.wake, prom,
                      correction, solcast }
-  let serve : Async Http.Server := do
-    Http.Server.serve (← resolve lh lp) api.handler
+  let serve : Async Server := do
+    Server.serve (← resolve lh lp) api.handler
   let server ← try serve.block catch e => do
     IO.eprintln s!"error: listening on {listen}: {e}"
     return 2
@@ -287,7 +288,7 @@ def runMain (host : String) (port : UInt16) (debug : Bool) (args : RunArgs) : IO
     Selectable.one #[.case server.waitShutdownSelector pure,
                      .case (← Selector.sleep (msOffset 10000)) pure]
   try stop.block catch e => log.error "http shutdown" [("err", toString e)]
-  -- At most one push in flight, which curl bounds at 10 s.
+  -- At most one push in flight, which `httpRequest` bounds at 10 s (15 s with its outer guard).
   discard <| IO.wait watcher
   log.info "stopped"
   return 0

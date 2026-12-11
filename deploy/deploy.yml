@@ -82,9 +82,11 @@
       register: go_schedule
       failed_when: not go_schedule.stat.exists
 
-    # The daemon makes its HTTP requests (Solcast, ntfy, Prometheus) by running curl.
-    - name: Check curl is installed
-      ansible.builtin.shell: command -v curl
+    # The daemon makes its HTTPS requests (Solcast, ntfy) in-process, with OpenSSL linked into the
+    # static binary. sungrowd-lean.service points it at this CA bundle (SSL_CERT_FILE), the path on
+    # Debian and Ubuntu; on another distribution, set SSL_CERT_FILE in .env to its bundle instead.
+    - name: Check the CA bundle the daemon's OpenSSL is pointed at exists
+      ansible.builtin.shell: test -s /etc/ssl/certs/ca-certificates.crt
       changed_when: false
 
     # The Go playbook enables this with sudo; it should already be on.

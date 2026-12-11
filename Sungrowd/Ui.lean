@@ -17,7 +17,8 @@ when `SUNGROWD_PROMETHEUS_URL` is set. -/
 
 namespace Sungrowd
 
-open Std Async Http
+open Std Async
+open Std.Http
 open Lean (Json JsonNumber toJson)
 open Datastar
 open Sungrowd.Policy Sungrowd.Control Sungrowd.Inverter
@@ -634,7 +635,7 @@ def Api.uiScheduleDisable (api : Api) (req : Request Body.Stream) : ContextAsync
 
 /-! ## Routing -/
 
-def Api.handler (api : Api) : Http.Server.StatelessHandler where
+def Api.handler (api : Api) : Server.StatelessHandler where
   onRequest req := do
     match req.line.method, toString req.line.uri.pathOrRoot with
     | .get, "/" =>

@@ -13,6 +13,10 @@ WorkingDirectory=%h/opt/sungrowd-lean
 # Config and secrets: the same keys as the Go daemon's .env. Its SUNGROWD_DB=sungrowd.db is
 # relative, so the database is %h/opt/sungrowd-lean/sungrowd.db, separate from the Go one.
 EnvironmentFile=%h/opt/sungrowd-lean/.env
+# The HTTPS client's OpenSSL is the static one in Lean's toolchain, whose built-in CA path is a
+# /nix/store directory that doesn't exist here: without this, every HTTPS request (ntfy, Solcast)
+# fails with untrustedCa. A value in .env overrides this one.
+Environment=SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 # --apply: write to the inverter. Without it the daemon only logs what it would write, and
 # with the Go daemon stopped nothing would control the battery.
 ExecStart=%h/opt/sungrowd-lean/sungrowd-linux-amd64 run --apply

@@ -9,6 +9,7 @@ import Sungrowd.Solcast
 namespace Sungrowd
 
 open Std Async
+open Std.Http
 open Modbus
 open Sungrowd.Control
 open Sungrowd.Inverter
@@ -132,7 +133,7 @@ structure Api where
 def maxBodyBytes : UInt64 := 65536
 
 /-- A query parameter, decoded. -/
-def queryParam (req : Http.Request Http.Body.Stream) (k : String) : Option String := do
+def queryParam (req : Request Body.Stream) (k : String) : Option String := do
   let some v := req.line.uri.query.find? k | none
   let v ← v
   v.decode
@@ -140,7 +141,7 @@ def queryParam (req : Http.Request Http.Body.Stream) (k : String) : Option Strin
 /-- Go's `forecastHandler`: today and tomorrow, or `?date=YYYY-MM-DD`; a day without a complete
 forecast is left out. -/
 def forecastJson (dbPath : System.FilePath) (correction : Correction) (log : Log)
-    (date : Option String) (nowUnix : Int) : IO (Except (Http.Status × String) Json) := do
+    (date : Option String) (nowUnix : Int) : IO (Except (Status × String) Json) := do
   let days ← match date with
     | some d => match parseDate? d with
       | some day => pure [day]
@@ -159,7 +160,7 @@ def forecastJson (dbPath : System.FilePath) (correction : Correction) (log : Log
 /-- Go's `actualHandler`: `?date=YYYY-MM-DD`, or the last `?days=N` complete days (default 7, at
 most 90), newest first; `null` kWh for a day without data. -/
 def actualJson (p : Prom) (log : Log) (date days : Option String) (nowUnix : Int) :
-    IO (Except (Http.Status × String) Json) := do
+    IO (Except (Status × String) Json) := do
   let dates ← match date with
     | some d => match parseDate? d with
       | some day => pure [day]
@@ -191,13 +192,13 @@ def Api.updateIntent (api : Api) (f : Intent → Intent) : IO (Except String Int
   if r matches .ok _ then discard <| api.wake.trySend ()
   return r
 
-abbrev Reply := Async (Http.Response Http.Body.Full)
+abbrev Reply := Async (Response Body.Full)
 
-def plain (status : Http.Status) (msg : String) : Reply :=
-  (Http.Response.withStatus status).text (msg ++ "\n")
+def plain (status : Status) (msg : String) : Reply :=
+  (Response.withStatus status).text (msg ++ "\n")
 
 /-- The request body as JSON, or a 400. -/
-def withBody (body : Http.Body.Stream) (k : Json → Reply) : Reply := do
+def withBody (body : Body.Stream) (k : Json → Reply) : Reply := do
   let s : Except String String ← try .ok <$> body.readAll (maximumSize := some maxBodyBytes)
     catch e => pure (.error (toString e))
   match s >>= bodyJson with
@@ -210,27 +211,27 @@ def Api.persist (api : Api) (what : String) (f : Intent → Intent) (echo : Json
   | .ok _ =>
     if echo.isNull then api.log.info s!"{what} cleared"
     else api.log.info s!"{what} set" [("value", echo.compress)]
-    Http.Response.accepted.json echo.compress
+    Response.accepted.json echo.compress
   | .error e =>
     api.log.error s!"could not persist {what}" [("err", e)]
     plain .internalServerError s!"could not persist: {e}"
 
-def Api.respond (api : Api) (req : Http.Request Http.Body.Stream) : Reply := do
+def Api.respond (api : Api) (req : Request Body.Stream) : Reply := do
   let method := req.line.method
   let notAllowed := plain .methodNotAllowed "method not allowed"
   let s ← api.shared.get
   match toString req.line.uri.pathOrRoot with
   | "/metrics" =>
-    Http.Response.ok
+    Response.ok
       |>.header! "Content-Type" "text/plain; version=0.0.4; charset=utf-8"
       |>.fromBytes (metricsText s).toUTF8
   | "/healthz" =>
     let nowMs := (← Std.Time.Timestamp.now).toMillisecondsSinceUnixEpoch.val
     let (ok, body) := healthJson s nowMs api.thresholdS
-    (if ok then Http.Response.ok else Http.Response.serviceUnavailable) |>.json body
+    (if ok then Response.ok else Response.serviceUnavailable) |>.json body
   | "/diag" =>
     if method != .get then notAllowed else
-    Http.Response.ok.json (diagJson s (← api.loadIntent)).pretty
+    Response.ok.json (diagJson s (← api.loadIntent)).pretty
   | "/actual" =>
     if method != .get then notAllowed else
     match api.prom with
@@ -238,13 +239,13 @@ def Api.respond (api : Api) (req : Http.Request Http.Body.Stream) : Reply := do
     | some p =>
       let nowUnix := (← Std.Time.Timestamp.now).toSecondsSinceUnixEpoch.val
       match ← actualJson p api.log (queryParam req "date") (queryParam req "days") nowUnix with
-      | .ok j              => Http.Response.ok.json j.pretty
+      | .ok j              => Response.ok.json j.pretty
       | .error (status, e) => plain status e
   | "/forecast" =>
     if method != .get then notAllowed else
     let nowUnix := (← Std.Time.Timestamp.now).toSecondsSinceUnixEpoch.val
     match ← forecastJson api.dbPath api.correction api.log (queryParam req "date") nowUnix with
-    | .ok j              => Http.Response.ok.json j.pretty
+    | .ok j              => Response.ok.json j.pretty
     | .error (status, e) => plain status e
   | "/solcast" =>
     if method != .post then notAllowed else
@@ -259,7 +260,7 @@ def Api.respond (api : Api) (req : Http.Request Http.Body.Stream) : Reply := do
         plain .badGateway e
       | .ok id =>
         api.log.info "solcast fetch stored" [("forecast_id", toString id)]
-        (Http.Response.withStatus .created).json (Json.mkObj [("forecast_id", toJson id.toInt)]).compress
+        (Response.withStatus .created).json (Json.mkObj [("forecast_id", toJson id.toInt)]).compress
   | "/control/override" =>
     if method != .post then notAllowed else
     withBody req.body fun j => do

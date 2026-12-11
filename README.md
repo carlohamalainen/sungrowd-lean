@@ -149,9 +149,19 @@ With `SUNGROWD_NTFY_TOPIC` set, the daemon pushes an ntfy notification when the 
 stale (no good read for `SUNGROWD_STALE_THRESHOLD_SECONDS`, checked every 15 s) and again when it
 recovers, as Go does.
 
-ntfy, Prometheus and Solcast are reached with `curl`, which must be on the `PATH`: Lean's standard
-library has no HTTP client yet. `Sungrowd/HttpClient.lean` is the one place that runs it, and
-gives it each request on stdin, so the Solcast API key never appears in `ps`.
+ntfy, Prometheus and Solcast are reached with [sc-http-lean](https://github.com/scidonia/sc-http-lean)'s
+`transport-std` client, in-process: Lean's standard library has no HTTP client yet.
+`Sungrowd/HttpClient.lean` is the one place that uses it. Each request is bounded by its timeout,
+and by an outer guard 5 s later in case the library overruns it. TLS is OpenSSL's, so building needs
+its headers and libraries; on macOS:
+
+```sh
+export CPATH=$(brew --prefix openssl@3)/include LIBRARY_PATH=$(brew --prefix openssl@3)/lib
+```
+
+On Linux the static OpenSSL linked in is the one in Lean's toolchain, and its built-in CA path is a
+`/nix/store` directory, so set `SSL_CERT_FILE` (e.g. `/etc/ssl/certs/ca-certificates.crt`, as
+`deploy/sungrowd-lean.service` does); without it every HTTPS request fails with `untrustedCa`.
 
 ## Tests
 

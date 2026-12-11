@@ -12,11 +12,12 @@ name = "Sungrowd"
 [[lean_exe]]
 name = "sungrowd"
 root = "Main"
+moreLinkArgs = ["-lssl", "-lcrypto"]
 
-# `lake test`: what `#guard` can't check, because it needs IO (e.g. a real database file).
 [[lean_exe]]
 name = "tests"
 root = "Tests"
+moreLinkArgs = ["-lssl", "-lcrypto"]
 
 [[require]]
 name = "leansqlite"
@@ -27,3 +28,9 @@ rev = "v4.36.0"
 name = "datastar"
 git = "https://github.com/starfederation/datastar-lean"
 rev = "v1.1.0"
+
+[[require]]
+name = "transport-std"
+git = "https://github.com/scidonia/sc-http-lean"
+rev = "66c97bf960cb9293062aa178e004fbc670af5afd"
+subDir = "packages/transport-std"

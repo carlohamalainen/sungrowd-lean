@@ -1,4 +1,5 @@
 import Sungrowd.Store
+import Sungrowd.HttpClient
 
 /-! # Tests that need IO
 
@@ -96,9 +97,50 @@ def storeTests : TestM Unit := do
     check "reopen keeps the data" ((← s'.loadIntent 20).toOption.map (·.override.isSome) == some true)
   finally IO.FS.removeDirAll dir
 
+/-! ## The HTTP client, against loopback servers -/
+
+open Std.Async in
+/-- A loopback listener on a free port, and its port. `serve` gets each accepted connection, in a
+dedicated task. -/
+def withListener (serve : TCP.Socket.Client → Async Unit) (k : UInt16 → TestM Unit) :
+    TestM Unit := do
+  let server ← TCP.Socket.Server.mk
+  server.bind (.v4 ⟨.ofParts 127 0 0 1, 0⟩)
+  server.listen 8
+  let port := (← server.getSockName).port
+  discard <| IO.asTask (prio := .dedicated) (do
+    let client ← server.accept.block
+    (serve client).block)
+  k port
+
+def httpClientTests : TestM Unit := do
+  -- A canned response, after reading the request head.
+  withListener (fun c => do
+      discard <| c.recv? 65536
+      c.send "HTTP/1.1 201 Created\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello".toUTF8
+      c.shutdown) fun port => do
+    match ← httpRequest "POST" s!"http://127.0.0.1:{port}/t" (body := some "x") with
+    | .ok r    => check "loopback POST" (r.status == 201 && r.body == "hello") s!"{r.status} {r.body}"
+    | .error e => check "loopback POST" false e
+
+  -- A server that accepts and never answers: the library's own deadline ends the request.
+  withListener (fun _ => (IO.sleep 2000 : IO Unit)) fun port => do
+    let t0 ← IO.monoMsNow
+    let r ← httpRequest "GET" s!"http://127.0.0.1:{port}/" (timeoutS := 1)
+    let ms := (← IO.monoMsNow) - t0
+    check "silent server times out" (r.toOption.isNone && ms < 3000) s!"{ms} ms"
+
+  -- The outer guard, on its own: a stuck action is abandoned, a quick one is returned.
+  let t0 ← IO.monoMsNow
+  let stuck ← withTimeout 200 (IO.sleep 1000)
+  let ms := (← IO.monoMsNow) - t0
+  check "withTimeout abandons a stuck action" (stuck.isNone && ms < 1000) s!"{ms} ms"
+  check "withTimeout returns a quick result" ((← withTimeout 1000 (pure 3)) == some 3)
+
 def main (args : List String) : IO UInt32 := do
-  let ((), r) ← storeTests.run {}
+  let ((), r) ← (do storeTests; httpClientTests).run {}
   IO.println s!"{r.passed} passed, {r.failed.size} failed"
+  (← IO.getStdout).flush
   for path in args do
     let s ← Store.open path
     match ← s.loadIntent 20 with
