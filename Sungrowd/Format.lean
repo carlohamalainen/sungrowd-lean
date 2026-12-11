@@ -50,9 +50,9 @@ def fixed (a : Dec) (places : Nat) (plus : Bool := false) : String :=
   fixedFrac a.m (10 ^ a.e) places plus
 
 /-- Go's `%v` (and `%g`, for these values): no trailing zeros. -/
-def short' : Dec → String
-  | ⟨m, e + 1⟩ => if m % 10 == 0 
-                    then short' ⟨m / 10, e⟩ 
+def short : Dec → String
+  | ⟨m, e + 1⟩ => if m % 10 == 0
+                    then short ⟨m / 10, e⟩
                     else withDecimals m (e + 1)
   | ⟨m, 0⟩ => withDecimals m 0
   termination_by d => d.e
