@@ -1,0 +1,6 @@
+---
+all:
+  hosts:
+    # Connection (hostname, user) comes from ~/.ssh/config's "homelab" entry.
+    homelab:
+      ansible_python_interpreter: /usr/bin/python3

@@ -1,0 +1,9 @@
+[Unit]
+Description=sungrowd-lean freshness ping to healthchecks.io
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/opt/sungrowd-lean
+EnvironmentFile=%h/opt/sungrowd-lean/.env
+# uv lives in ~/.local/bin, which is not on the systemd user PATH.
+ExecStart=%h/.local/bin/uv run --quiet --script %h/opt/sungrowd-lean/healthcheck-ping.py

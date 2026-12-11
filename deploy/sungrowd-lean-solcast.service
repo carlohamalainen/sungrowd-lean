@@ -1,0 +1,10 @@
+# Runs as a systemd *user* unit; the curl target is the local sungrowd daemon.
+[Unit]
+Description=Trigger Solcast forecast fetch on sungrowd (Lean)
+
+[Service]
+Type=oneshot
+# --fail turns an HTTP 5xx (e.g. Solcast error or quota) into a unit failure,
+# so it shows up in `systemctl --user status` / `list-timers` instead of
+# passing silently.
+ExecStart=/usr/bin/curl --fail --silent --show-error -X POST http://127.0.0.1:9180/solcast

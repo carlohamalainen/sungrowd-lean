@@ -1,0 +1,23 @@
+# Sungrow SH5.0RS daemon (Lean port), runs as a systemd *user* unit.
+#
+# Replaces sungrowd-go.service: deploy.yml stops and disables that unit before starting this
+# one, and revert.yml does the reverse. Never run both: they share the inverter.
+[Unit]
+Description=Sungrow SH5.0RS daemon (Lean)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# The daemon reads reference/modbus_sungrow.json relative to this directory.
+WorkingDirectory=%h/opt/sungrowd-lean
+# Config and secrets: the same keys as the Go daemon's .env. Its SUNGROWD_DB=sungrowd.db is
+# relative, so the database is %h/opt/sungrowd-lean/sungrowd.db, separate from the Go one.
+EnvironmentFile=%h/opt/sungrowd-lean/.env
+# --apply: write to the inverter. Without it the daemon only logs what it would write, and
+# with the Go daemon stopped nothing would control the battery.
+ExecStart=%h/opt/sungrowd-lean/sungrowd-linux-amd64 run --apply
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

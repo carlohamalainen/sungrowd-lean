@@ -1,0 +1,23 @@
+---
+# Shared by deploy.yml and revert.yml.
+
+go_dest: /home/carlo/opt/sungrowd-go
+lean_dest: /home/carlo/opt/sungrowd-lean
+
+# Each deploy copies the Go deployment's database and schedule here, while the Go daemon is
+# stopped, into a new timestamped directory. Outside both deployments, so neither playbook
+# touches it again.
+backup_root: /home/carlo/opt/sungrowd-backups
+
+go_units:
+  - sungrowd-go.service
+  - sungrowd-go-solcast.timer
+  - sungrowd-go-healthcheck.timer
+
+lean_units:
+  - sungrowd-lean.service
+  - sungrowd-lean-solcast.timer
+  - sungrowd-lean-healthcheck.timer
+
+# Both daemons listen here (SUNGROWD_LISTEN=0.0.0.0:9180 in .env).
+healthz_url: http://127.0.0.1:9180/healthz

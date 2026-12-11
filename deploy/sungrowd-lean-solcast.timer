@@ -1,0 +1,19 @@
+# Six fetchers per day, offset to :05 past hour so the 10:05 Brisbane
+# poll lands after the 00:00 UTC quota reset. Timezone is pinned to
+# Australia/Brisbane (systemd >= 252) so it's correct regardless of
+# the host's timezone.
+#
+[Unit]
+Description=Solcast forecast fetch schedule (6x/day, Brisbane, Lean)
+
+[Timer]
+OnCalendar=*-*-* 06:05:00 Australia/Brisbane
+OnCalendar=*-*-* 10:05:00 Australia/Brisbane
+OnCalendar=*-*-* 13:05:00 Australia/Brisbane
+OnCalendar=*-*-* 16:05:00 Australia/Brisbane
+OnCalendar=*-*-* 19:05:00 Australia/Brisbane
+OnCalendar=*-*-* 22:05:00 Australia/Brisbane
+Persistent=true
+
+[Install]
+WantedBy=timers.target

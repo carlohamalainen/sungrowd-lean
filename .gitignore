@@ -9,3 +9,6 @@ sungrowd.db-wal
 sungrowd.db-shm
 
 tmp/
+
+# deploy/Dockerfile output
+build/

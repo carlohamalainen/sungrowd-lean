@@ -1,0 +1,225 @@
+---
+# Deploy the Lean port to homelab, replacing the Go daemon.
+#
+#   ansible-playbook -i deploy/inventory.yml deploy/deploy.yml
+#
+# 1. Build a static linux/amd64 binary on this machine, in Docker (deploy/Dockerfile).
+# 2. Install it and its files into lean_dest, while the Go daemon is still running.
+# 3. Stop and disable the Go daemon and its timers.
+# 4. With the Go daemon stopped, back up the Go deployment's database and schedule.json.
+# 5. Enable and start the Lean daemon and its timers, then wait for /healthz.
+#
+# The Lean daemon has its own database, lean_dest/sungrowd.db, which this playbook never
+# creates or touches: seed it by hand with a one-time copy of the Go daemon's database before
+# the first deploy. The preflight refuses to go on without it, so the Lean daemon never starts
+# on an empty database. The Go daemon's files are only ever read (for the backup), so
+# revert.yml hands back to it as it was, without what the Lean daemon recorded meanwhile.
+#
+# If step 5 fails, the Go daemon stays stopped: run revert.yml to bring it back.
+
+- name: Build sungrowd (Lean) for linux/amd64
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  vars:
+    repo_dir: "{{ playbook_dir | dirname }}"
+
+  tasks:
+    - name: Check the .env to install exists
+      ansible.builtin.stat:
+        path: "{{ repo_dir }}/.env"
+      register: env_file
+      failed_when: not env_file.stat.exists
+
+    - name: Build a static linux/amd64 binary in Docker
+      ansible.builtin.command:
+        cmd: >-
+          docker build --platform linux/amd64 -f deploy/Dockerfile
+          --output type=local,dest=build .
+        chdir: "{{ repo_dir }}"
+      changed_when: true
+
+- name: Deploy sungrowd-lean to homelab
+  hosts: homelab
+  gather_facts: true
+
+  vars_files:
+    - vars.yml
+
+  vars:
+    repo_dir: "{{ playbook_dir | dirname }}"
+    unit_dir: "{{ ansible_facts['env']['HOME'] }}/.config/systemd/user"
+    backup_dir: "{{ backup_root }}/go-{{ ansible_facts['date_time']['iso8601_basic_short'] }}"
+
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts['user_uid'] }}"
+
+  tasks:
+    # --- Preflight: change nothing until all of these pass. ---
+
+    - name: Check the Lean database has been seeded
+      ansible.builtin.stat:
+        path: "{{ lean_dest }}/sungrowd.db"
+      register: lean_db
+
+    - name: Refuse to start the Lean daemon on an empty database
+      ansible.builtin.fail:
+        msg: >-
+          {{ lean_dest }}/sungrowd.db does not exist. Copy the Go daemon's database there
+          first (one time, by hand, with the Go daemon stopped).
+      when: not lean_db.stat.exists
+
+    - name: Check the Go deployment's database exists
+      ansible.builtin.stat:
+        path: "{{ go_dest }}/sungrowd.db"
+      register: go_db
+      failed_when: not go_db.stat.exists
+
+    - name: Check the Go deployment's schedule.json exists
+      ansible.builtin.stat:
+        path: "{{ go_dest }}/schedule.json"
+      register: go_schedule
+      failed_when: not go_schedule.stat.exists
+
+    # The daemon makes its HTTP requests (Solcast, ntfy, Prometheus) by running curl.
+    - name: Check curl is installed
+      ansible.builtin.shell: command -v curl
+      changed_when: false
+
+    # The Go playbook enables this with sudo; it should already be on.
+    - name: Check lingering is enabled, so user units run without a login
+      ansible.builtin.command: loginctl show-user {{ ansible_facts['user_id'] }} --property=Linger
+      register: linger
+      changed_when: false
+      failed_when: linger.stdout != "Linger=yes"
+
+    # --- Install, while the Go daemon still runs. ---
+
+    - name: Ensure install directories exist
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - "{{ lean_dest }}"
+        - "{{ lean_dest }}/reference"
+        - "{{ unit_dir }}"
+
+    - name: Install binary
+      ansible.builtin.copy:
+        src: "{{ repo_dir }}/build/sungrowd-linux-amd64"
+        dest: "{{ lean_dest }}/sungrowd-linux-amd64"
+        mode: "0755"
+
+    # Read at startup, relative to the unit's WorkingDirectory.
+    - name: Install the register map
+      ansible.builtin.copy:
+        src: "{{ repo_dir }}/reference/modbus_sungrow.json"
+        dest: "{{ lean_dest }}/reference/modbus_sungrow.json"
+        mode: "0644"
+
+    - name: Install .env (config/secrets)
+      ansible.builtin.copy:
+        src: "{{ repo_dir }}/.env"
+        dest: "{{ lean_dest }}/.env"
+        mode: "0600"
+
+    - name: Install healthchecks.io ping script
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/healthcheck-ping.py"
+        dest: "{{ lean_dest }}/healthcheck-ping.py"
+        mode: "0755"
+
+    - name: Install systemd user units
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/{{ item }}"
+        dest: "{{ unit_dir }}/{{ item }}"
+        mode: "0644"
+      loop:
+        - sungrowd-lean.service
+        - sungrowd-lean-solcast.service
+        - sungrowd-lean-solcast.timer
+        - sungrowd-lean-healthcheck.service
+        - sungrowd-lean-healthcheck.timer
+
+    - name: Reload user systemd
+      ansible.builtin.systemd:
+        scope: user
+        daemon_reload: true
+
+    # --- Switch over. From here until the Lean daemon starts, nothing controls the inverter. ---
+
+    # Disabled too, so a reboot doesn't start the Go daemon alongside the Lean one. The timers
+    # go as well: the Lean deployment has its own, and two Solcast timers would spend the
+    # daily quota twice.
+    - name: Stop and disable the Go daemon and its timers
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        scope: user
+        enabled: false
+        state: stopped
+      loop: "{{ go_units }}"
+
+    # --- Back up, with the Go daemon stopped. ---
+
+    - name: Create the backup directory
+      ansible.builtin.file:
+        path: "{{ backup_dir }}"
+        state: directory
+        mode: "0700"
+
+    # The -wal and -shm files exist only if the Go daemon didn't checkpoint on exit; copy
+    # whichever are there. cmp checks each copy byte for byte.
+    - name: Back up the Go deployment's database and schedule.json
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          for f in schedule.json sungrowd.db sungrowd.db-wal sungrowd.db-shm; do
+            [ -e "$f" ] || continue
+            cp -a -- "$f" "{{ backup_dir }}/$f"
+            cmp -- "$f" "{{ backup_dir }}/$f"
+            echo "$f"
+          done
+        chdir: "{{ go_dest }}"
+      register: backup
+      changed_when: true
+
+    - name: Show what was backed up
+      ansible.builtin.debug:
+        msg: "Backed up {{ backup.stdout_lines | join(', ') }} to {{ backup_dir }}"
+
+    # --- Start the Lean daemon. ---
+
+    - name: Enable and restart the Lean daemon
+      ansible.builtin.systemd:
+        name: sungrowd-lean.service
+        scope: user
+        enabled: true
+        state: restarted
+
+    - name: Enable and start the Lean timers
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        scope: user
+        enabled: true
+        state: started
+      loop:
+        - sungrowd-lean-solcast.timer
+        - sungrowd-lean-healthcheck.timer
+
+    # 503 until the first successful inverter read.
+    - name: Wait for /healthz
+      ansible.builtin.uri:
+        url: "{{ healthz_url }}"
+        status_code: 200
+      register: healthz
+      until: healthz.status == 200
+      retries: 12
+      delay: 5
+
+    - name: Done
+      ansible.builtin.debug:
+        msg: >-
+          sungrowd-lean is running and healthy. The Go daemon is stopped and disabled;
+          revert.yml brings it back. Backup: {{ backup_dir }}

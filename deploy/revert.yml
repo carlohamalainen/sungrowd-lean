@@ -1,0 +1,70 @@
+---
+# Hand back from the Lean daemon to the Go daemon on homelab.
+#
+#   ansible-playbook -i deploy/inventory.yml deploy/revert.yml
+#
+# Stops and disables the Lean daemon and its timers, then enables and starts the Go daemon
+# and its timers. The Go daemon resumes with its own database as it was when deploy.yml
+# stopped it: what the Lean daemon recorded since (in lean_dest/sungrowd.db) is not carried
+# back.
+#
+# Changes no files: the Lean deployment stays in lean_dest, ready for the next deploy.yml, and
+# restoring a backup from backup_root is deliberately left to a human.
+
+- name: Revert homelab to sungrowd-go
+  hosts: homelab
+  gather_facts: true
+
+  vars_files:
+    - vars.yml
+
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts['user_uid'] }}"
+
+  tasks:
+    - name: Check the Go daemon's unit is installed
+      ansible.builtin.stat:
+        path: "{{ ansible_facts['env']['HOME'] }}/.config/systemd/user/sungrowd-go.service"
+      register: go_unit
+      failed_when: not go_unit.stat.exists
+
+    - name: Check whether the Lean units are installed
+      ansible.builtin.stat:
+        path: "{{ ansible_facts['env']['HOME'] }}/.config/systemd/user/{{ item }}"
+      loop: "{{ lean_units }}"
+      register: lean_unit_files
+
+    # Disabled too, so a reboot doesn't start it alongside the Go daemon. Skips any unit that
+    # was never installed, so this playbook also works if deploy.yml stopped part way.
+    - name: Stop and disable the Lean daemon and its timers
+      ansible.builtin.systemd:
+        name: "{{ item.item }}"
+        scope: user
+        enabled: false
+        state: stopped
+      loop: "{{ lean_unit_files.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: item.stat.exists
+
+    - name: Enable and start the Go daemon and its timers
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        scope: user
+        enabled: true
+        state: started
+      loop: "{{ go_units }}"
+
+    # 503 until the first successful inverter read.
+    - name: Wait for /healthz
+      ansible.builtin.uri:
+        url: "{{ healthz_url }}"
+        status_code: 200
+      register: healthz
+      until: healthz.status == 200
+      retries: 12
+      delay: 5
+
+    - name: Done
+      ansible.builtin.debug:
+        msg: "sungrowd-go is running and healthy; sungrowd-lean is stopped and disabled."

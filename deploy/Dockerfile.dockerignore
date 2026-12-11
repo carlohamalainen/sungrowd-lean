@@ -1,0 +1,11 @@
+# Context is the repository root: send only what the build needs.
+.lake
+.git
+.jj
+tmp
+build
+.env
+.envrc
+*.db
+*.db-shm
+*.db-wal
