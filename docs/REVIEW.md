@@ -162,13 +162,13 @@ Check:
       `body.size == 0` and `body.size < 2`; `checkResponse pdu[0]!` (`Client.lean:151`) indexes
       our own request PDU, never empty. *Optional exercise:* replace them with `b[i]'h` and
       proofs, as `getU16` (`Codec.lean:42`) already does.
-- [ ] `recvExact` is `partial`: each loop either grows `acc`, or fails on the deadline or EOF.
+- [x] `recvExact` is `partial`: each loop either grows `acc`, or fails on the deadline or EOF.
       Convince yourself it can't spin. (`remainingMs` hits 0, then `.timeout`.)
-- [ ] The MBAP length handling (`Client.lean:139`): `len - 1` is only reached after
+- [x] The MBAP length handling (`Client.lean:139`): `len - 1` is only reached after
       `2 ≤ len ≤ 254`. `Nat` subtraction truncates at 0, so that check is what keeps it honest.
-- [ ] `ValidReadQuantity` / `ValidWriteQuantity` bound the register counts at the type level
+- [x] `ValidReadQuantity` / `ValidWriteQuantity` bound the register counts at the type level
       (125 and 123).
-- [ ] `checkWriteEcho` confirms the inverter echoed our address and count.
+- [x] `checkWriteEcho` confirms the inverter echoed our address and count.
 
 Evidence: 19 `#guard`s in `Codec.lean`; `Header.size_encode` (the encoded header is 7 bytes).
 
