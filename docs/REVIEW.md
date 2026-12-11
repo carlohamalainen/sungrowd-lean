@@ -191,15 +191,15 @@ Read: `Registers.lean`, then `Inverter.lean` from `metricDefs` (line 52) down.
 
 Check:
 
-- [ ] `metricDefs` (`Inverter.lean:52`): every metric name, help string and kind matches Go's
+- [x] `metricDefs` (`Inverter.lean:52`): every metric name, help string and kind matches Go's
       Prometheus metrics, since dashboards and the Prometheus actuals (Part 11) depend on them.
-- [ ] `decodeRaw` (`Inverter.lean:131`): the NaN sentinel is filtered *before* scaling, and the
+- [x] `decodeRaw` (`Inverter.lean:131`): the NaN sentinel is filtered *before* scaling, and the
       `uint32`/`int32` word order follows `swap`.
-- [ ] `scaled` / `withDecimals` (`Inverter.lean:111`, `123`): exact, no floats.
-- [ ] `snapshotOf` (`Inverter.lean:272`): SOC in tenths from `sg_battery_level`, grid power from
+- [x] `scaled` / `withDecimals` (`Inverter.lean:111`, `123`): exact, no floats.
+- [x] `snapshotOf` (`Inverter.lean:272`): SOC in tenths from `sg_battery_level`, grid power from
       `sg_battery_export_power_raw` (+ export / − import), battery power from `sg_battery_power`
       (+ discharge / − charge). The policy's signs depend on these.
-- [ ] `brisbaneMinute` (`Inverter.lean:262`) assumes UTC+10 all year, which is right for
+- [x] `brisbaneMinute` (`Inverter.lean:262`) assumes UTC+10 all year, which is right for
       Brisbane (no daylight saving) and is what Go does.
 
 Evidence: `Slot.sensors_*` and `ReadBlock.mem_sensors` (slots keep their sensors through
