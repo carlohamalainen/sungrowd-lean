@@ -76,15 +76,17 @@ def ChargeWindow.contains (w : ChargeWindow) (minute : Nat) : Bool :=
 
 def ChargeWindow.make? (start stop : TimeOfDay) (mode : ChargeMode) (maxSOC : Nat)
     (gridFuseAmps : Nat) : Except String ChargeWindow := do
-  if hlt : start.minuteOfDay < stop.minuteOfDay then
-    if hsoc : maxSOC ≤ 100 then
-      if let .adaptive c _ := mode then
-        let fuseW := gridFuseAmps * nominalGridVoltage
-        if c > fuseW then
-          throw s!"adaptive grid ceiling {c} W exceeds the {gridFuseAmps} A main fuse ({fuseW} W)"
-      return ⟨start, stop, mode, maxSOC, hlt, hsoc⟩
-    else throw s!"maxSOC {maxSOC} is greater than 100"
-  else throw s!"charge window has start {start} at or after end {stop}"
+
+  if hlt : stop.minuteOfDay ≤ start.minuteOfDay then
+    throw s!"charge window has start {start} at or after end {stop}"
+  else if hsoc : maxSOC > 100 then
+    throw s!"maxSOC {maxSOC} is greater than 100"
+  else 
+    if let .adaptive c _ := mode then
+      let fuseW := gridFuseAmps * nominalGridVoltage
+      if c > fuseW then
+        throw s!"adaptive grid ceiling {c} W exceeds the {gridFuseAmps} A main fuse ({fuseW} W)"
+    return ⟨start, stop, mode, maxSOC, by omega, by omega⟩
 
 /-- Do `action` regardless of the schedule, until `expiry`. -/
 structure ManualOverride where
