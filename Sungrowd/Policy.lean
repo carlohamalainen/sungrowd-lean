@@ -146,18 +146,6 @@ def hystQuantize (setpointW prevW : Int) : Int :=
   else
     prevW
 
-theorem adaptiveStep_nonneg (prevW ceilingW importW chargingW maxW : Int) (h : 0 ≤ maxW) :
-    0 ≤ adaptiveStep prevW ceilingW importW chargingW maxW := by
-  unfold adaptiveStep 
-  dsimp only
-  split <;> omega
-
-theorem adaptiveStep_le_max (prevW ceilingW importW chargingW maxW : Int) :
-    adaptiveStep prevW ceilingW importW chargingW maxW ≤ maxW := by
-  unfold adaptiveStep
-  dsimp only
-  split <;> omega
-
 /-! ## Commands the inverter echoes back
 
 The adaptive controller's command, `ControllerState.cmdW`, is what we send as the forced charge
@@ -171,12 +159,6 @@ def CmdOk (w : Int) : Prop := w % 100 = 0 ∧ 0 ≤ w ∧ w ≤ maxForcedPowerW
 instance (w : Int) : Decidable (CmdOk w) := by unfold CmdOk; infer_instance
 
 theorem CmdOk.zero : CmdOk 0 := by decide
-
-/-- `adaptiveStep`, bounded by the inverter's rating, is a valid input to `hystQuantize`. -/
-theorem adaptiveStep_ok (prevW ceilingW importW chargingW : Int) :
-    0 ≤ adaptiveStep prevW ceilingW importW chargingW maxForcedPowerW ∧
-    adaptiveStep prevW ceilingW importW chargingW maxForcedPowerW ≤ maxForcedPowerW :=
-  ⟨adaptiveStep_nonneg _ _ _ _ _ (by unfold maxForcedPowerW; omega), adaptiveStep_le_max _ _ _ _ _⟩
 
 /-- Quantizing an in-range setpoint from a valid command gives a valid command. -/
 theorem hystQuantize_ok (s prev : Int) (hs : 0 ≤ s ∧ s ≤ maxForcedPowerW) (hp : CmdOk prev) :
@@ -241,6 +223,44 @@ inductive Decision
 
 def forcedStop : ControlRegisters := ⟨.forced, .stop, ⟨0, rfl, by decide⟩⟩
 
+section 
+variable (prevW ceilingW importW chargingW maxW : Int)
+
+theorem adaptiveStep_nonneg (h : 0 ≤ maxW) :
+    0 ≤ adaptiveStep prevW ceilingW importW chargingW maxW := by
+  unfold adaptiveStep 
+  dsimp only
+  split <;> omega
+
+theorem adaptiveStep_le_max :
+    adaptiveStep prevW ceilingW importW chargingW maxW ≤ maxW := by
+  unfold adaptiveStep
+  dsimp only
+  split <;> omega
+
+/-- `adaptiveStep`, bounded by the inverter's rating, is a valid input to `hystQuantize`. -/
+theorem adaptiveStep_ok :
+    0 ≤ adaptiveStep prevW ceilingW importW chargingW maxForcedPowerW ∧
+    adaptiveStep prevW ceilingW importW chargingW maxForcedPowerW ≤ maxForcedPowerW :=
+  ⟨adaptiveStep_nonneg _ _ _ _ _ (by unfold maxForcedPowerW; omega), adaptiveStep_le_max _ _ _ _ _⟩
+
+/-- Climb at most one ramp step per tick. -/
+theorem adaptiveStep_ramp (h : 0 ≤ prevW) :
+    adaptiveStep prevW ceilingW importW chargingW maxW ≤ prevW + rampUpPerTickW := by
+  unfold adaptiveStep rampUpPerTickW
+  dsimp only
+  split <;> omega
+
+/-- When the target falls below the setpoint, drop all the way to it in one tick. -/
+theorem adaptiveStep_cut
+    (h : ceilingW - (importW - chargingW) < prevW) :
+    adaptiveStep prevW ceilingW importW chargingW maxW ≤ max (ceilingW - (importW - chargingW)) 0 := by
+  unfold adaptiveStep
+  dsimp only
+  split <;> omega
+
+end
+
 /-- One tick of adaptive charging under a grid import ceiling, given fresh grid and battery
 power (positive is export and discharge). -/
 def adaptiveTick (st : ControllerState) (ceilingW gridW battW : Int) : Decision × ControllerState :=
@@ -262,17 +282,32 @@ def decide (intent : Intent) (snap : Snapshot) (minute : Nat) (st : ControllerSt
   -- A change of intent resets the latch and soft-starts the adaptive controller.
   let st := if st.lastIntent == some intent then st
     else { targetReached := false, setpointW := 0, cmdW := 0, lastIntent := some intent }
+
   match intent.override, intent.window with
+  -- We have an override, so use it.
   | some o, _ => (.apply o.action.registers .manualOverride, st.resetAdaptive)
+
+  -- No override, no window, must be self-consumption.
   | none, none => (.apply .selfConsumption .scheduleDisabled, st.resetAdaptive)
+
+  -- No override, a window is configured, need to work out what to do...
   | none, some w =>
     match snap.socTenths with
+    -- No fresh snapshot so leave the inverter as it is (even outside the window).
     | none => (.leave "no fresh battery SOC; cannot evaluate the schedule", st)
+
+    -- Otherwise we know what the recent battery state was, so...
     | some soc =>
+
+      -- The current time (minute) is outside the window, so change back to self-consumption.
       if !w.contains minute then
         (.apply .selfConsumption .outsideWindow, { st.resetAdaptive with targetReached := false })
+
+      -- Target SOC reached, now or earlier in this window (latched) so stop.
       else if st.targetReached || soc ≥ 10 * w.maxSOC then
         (.apply forcedStop .targetReached, { st.resetAdaptive with targetReached := true })
+
+      -- Otherwise apply one of our charging algorithms.
       else
         match w.mode with
         | .fixed p _ => let registers       := ⟨.forced, .charge, p⟩
@@ -293,21 +328,6 @@ def tick (intent : Intent) (snap : Snapshot) (nowUnix : Int) (minute : Nat)
   (intent, d, st)
 
 /-! ## Properties -/
-
-/-- Climb at most one ramp step per tick. -/
-theorem adaptiveStep_ramp (prevW ceilingW importW chargingW maxW : Int) (h : 0 ≤ prevW) :
-    adaptiveStep prevW ceilingW importW chargingW maxW ≤ prevW + rampUpPerTickW := by
-  unfold adaptiveStep rampUpPerTickW
-  dsimp only
-  split <;> omega
-
-/-- When the target falls below the setpoint, drop all the way to it in one tick. -/
-theorem adaptiveStep_cut (prevW ceilingW importW chargingW maxW : Int)
-    (h : ceilingW - (importW - chargingW) < prevW) :
-    adaptiveStep prevW ceilingW importW chargingW maxW ≤ max (ceilingW - (importW - chargingW)) 0 := by
-  unfold adaptiveStep
-  dsimp only
-  split <;> omega
 
 /-- The command stays on the 100 W ladder. -/
 theorem hystQuantize_ladder (setpointW prevW : Int) (h : prevW % quantumW = 0) :

@@ -255,11 +255,11 @@ Read: `TimeOfDay` and `ChargeWindow` (to line 110), the adaptive controller (`ad
 
 Check:
 
-- [ ] Compare `decide` with Go's `handle` branch by branch: override, no window, outside the
+- [x] Compare `decide` with Go's `handle` branch by branch: override, no window, outside the
       window, missing SOC (`leave`), target reached (the latch), fixed, adaptive.
-- [ ] The SOC latch: where `targetReached` is set and where it is cleared (a new intent, leaving
+- [x] The SOC latch: where `targetReached` is set and where it is cleared (a new intent, leaving
       the window).
-- [ ] `Decision.leave` (no fresh SOC) never writes anything; see Part 8.
+- [x] `Decision.leave` (no fresh SOC) never writes anything; see Part 8.
 - [ ] The theorems say what you want them to say. In plain words:
   - `adaptiveStep_nonneg`, `adaptiveStep_le_max`, `adaptiveStep_ok`: the setpoint stays in
     `[0, max]`.
