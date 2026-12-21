@@ -126,13 +126,16 @@ def minChargeW     : Int := 200  -- below this, hold at stop rather than a token
 def quantumW       : Int := 100  -- resolution of the emitted charge command
 def hysteresisW    : Int := 60   -- hold band around a quantum boundary; > load jitter, < quantum
 
+/-- What the battery may charge while total grid import stays under the ceiling. -/
+def headroomW (ceilingW importW chargingW : Int) : Int := ceilingW - (importW - chargingW)
+
 /-- One tick of the adaptive controller: the new charge setpoint. The rest of the house draws
-`importW - chargingW` from the grid, and the target is whatever of the ceiling that leaves.
+`importW - chargingW` from the grid, and the target is the headroom (headroomW).
 Drop to the target at once (a kettle must not hold import over the ceiling for more than a
 tick) but climb at most `rampUpPerTickW` per tick. Uses *measured* charging, which is safe
 when the BMS tapers the charge rate. -/
 def adaptiveStep (prevW ceilingW importW chargingW maxW : Int) : Int :=
-  let targetW := ceilingW - (importW - chargingW)
+  let targetW := headroomW ceilingW importW chargingW
   let next := if targetW < prevW then targetW else min (prevW + rampUpPerTickW) targetW
   min (max next 0) maxW
 
@@ -251,10 +254,11 @@ theorem adaptiveStep_ramp (h : 0 ≤ prevW) :
   dsimp only
   split <;> omega
 
-/-- When the target falls below the setpoint, drop all the way to it in one tick. -/
+/-- When the headroom falls below last tick's setpoint, the new setpoint drops at once to at most
+the headroom (or to 0 if there is none). -/
 theorem adaptiveStep_cut
-    (h : ceilingW - (importW - chargingW) < prevW) :
-    adaptiveStep prevW ceilingW importW chargingW maxW ≤ max (ceilingW - (importW - chargingW)) 0 := by
+    (h : headroomW ceilingW importW chargingW < prevW) :
+    adaptiveStep prevW ceilingW importW chargingW maxW ≤ max (headroomW ceilingW importW chargingW) 0 := by
   unfold adaptiveStep
   dsimp only
   split <;> omega
