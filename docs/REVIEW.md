@@ -222,14 +222,14 @@ Read: top to bottom. Part 0 already covered the write path; here, check the type
 
 Check:
 
-- [ ] Raw values: mode 0 (self-consumption) and 2 (forced); command 0xAA charge, 0xBB discharge,
+- [x] Raw values: mode 0 (self-consumption) and 2 (forced); command 0xAA charge, 0xBB discharge,
       0xCC stop. Compare with Go's `internal/sungrow/sungrow.go`.
-- [ ] `ForcedPower`'s `step : watts % 10 = 0` matches the inverter's 10 W resolution, and
+- [x] `ForcedPower`'s `step : watts % 10 = 0` matches the inverter's 10 W resolution, and
       `ofWatts?` rounds *down* to it.
-- [ ] `Action.ofRegisters` (`Control.lean:186`) says what the inverter actually does with a set
+- [x] `Action.ofRegisters` (`Control.lean:186`) says what the inverter actually does with a set
       of registers: it ignores command and power outside forced mode, and power for a stop.
       `Action.ofRegisters_registers` proves `ofRegisters ∘ registers = id`.
-- [ ] `WriteOp`'s JSON (`Control.lean:271`) has the same shape as Go's, because both daemons'
+- [x] `WriteOp`'s JSON (`Control.lean:271`) has the same shape as Go's, because both daemons'
       `control_write` rows sit in one table after migration.
 
 Evidence: `EMSMode`/`Command`/`ForcedPower`/`ControlRegisters` round trips,
