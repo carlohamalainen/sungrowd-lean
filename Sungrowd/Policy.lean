@@ -345,16 +345,8 @@ theorem hystQuantize_ladder (setpointW prevW : Int) (h : prevW % quantumW = 0) :
 theorem decide_override (intent : Intent) (snap : Snapshot) (minute : Nat) (st : ControllerState)
     (o : ManualOverride) (h : intent.override = some o) :
     (decide intent snap minute st).1 = .apply o.action.registers .manualOverride := by
-  -- short version:
-  -- unfold decide
-  -- rw [h]
-
-  -- Longer: let's destructure intent
-  obtain ⟨window, override⟩ := intent 
-  subst h 
-  unfold decide 
-  change (Decision.apply o.action.registers .manualOverride, _).1 = _
-  rfl 
+  unfold decide
+  rw [h]
 
 def Decision.charges : Decision → Bool
   | .apply cr _ => cr.command == .charge
@@ -366,27 +358,9 @@ theorem decide_no_charge_at_target (intent : Intent) (snap : Snapshot) (minute :
     (hov : intent.override = none) (hw : intent.window = some w) (hsoc : snap.socTenths = some soc)
     (htarget : 10 * w.maxSOC ≤ soc) :
     (decide intent snap minute st).1.charges = false := by
-  -- short:
-  -- unfold decide
-  -- simp only [hov, hw, hsoc]
-  -- split <;> simp_all [Decision.charges, forcedStop, ControlRegisters.selfConsumption]
-  obtain ⟨window, override⟩ := intent
-  obtain ⟨socTenths, gridW, batteryW⟩ := snap
-  subst hov 
-  subst hw 
-  subst hsoc 
   unfold decide
-  dsimp only 
-  simp only [ge_iff_le] 
-  simp only [htarget]
-  simp only [decide_true]
-  simp only [Bool.or_true]
-  simp only [ite_true]
-  split 
-  · dsimp only [Decision.charges, ControlRegisters.selfConsumption] 
-    rfl  
-  · dsimp only [Decision.charges, forcedStop] 
-    rfl 
+  simp only [hov, hw, hsoc]
+  split <;> simp_all [Decision.charges, forcedStop, ControlRegisters.selfConsumption]
 
 /-- Outside the window, hand control back to the inverter. -/
 theorem decide_outside_window (intent : Intent) (snap : Snapshot) (minute : Nat)
@@ -394,21 +368,9 @@ theorem decide_outside_window (intent : Intent) (snap : Snapshot) (minute : Nat)
     (hov : intent.override = none) (hw : intent.window = some w) (hsoc : snap.socTenths = some soc)
     (hout : w.contains minute = false) :
     (decide intent snap minute st).1 = .apply .selfConsumption .outsideWindow := by
-  -- short version:
-  -- unfold decide
-  -- simp only [hov, hw, hsoc]
-  -- split <;> simp_all
-  obtain ⟨window, override⟩ := intent
-  obtain ⟨socTenths, gridW, batteryW⟩ := snap
-  subst hov 
-  subst hw 
-  subst hsoc 
-  unfold decide 
-  dsimp only 
-  simp only [hout] 
-  simp only [Bool.not_false]
-  -- simp only [ite_true]
-  simp only [↓reduceIte, beq_iff_eq]
+  unfold decide
+  simp only [hov, hw, hsoc]
+  split <;> simp_all
 
 /-! ## Go's test tables -/
 

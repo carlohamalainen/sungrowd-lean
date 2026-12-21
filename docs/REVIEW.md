@@ -260,7 +260,7 @@ Check:
 - [x] The SOC latch: where `targetReached` is set and where it is cleared (a new intent, leaving
       the window).
 - [x] `Decision.leave` (no fresh SOC) never writes anything; see Part 8.
-- [ ] The theorems say what you want them to say. In plain words:
+- [x] The theorems say what you want them to say. In plain words:
   - `adaptiveStep_nonneg`, `adaptiveStep_le_max`, `adaptiveStep_ok`: the setpoint stays in
     `[0, max]`.
   - `hystQuantize_ok`, `hystQuantize_ladder`: the command stays on the 100 W ladder, in range.
@@ -270,7 +270,7 @@ Check:
   - `decide_no_charge_at_target`: at or above the target SOC (no override), it never charges.
   - `decide_outside_window`: outside the window (no override), it hands back to
     self-consumption.
-- [ ] What isn't proved: that the controller converges, or anything about time. The scenarios
+- [x] What isn't proved: that the controller converges, or anything about time. The scenarios
       (`#guard`s at the end) exercise those.
 
 Evidence: 12 theorems, 26 `#guard`s.
