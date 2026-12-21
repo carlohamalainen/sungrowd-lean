@@ -19,27 +19,13 @@ def EMSMode.ofRaw? : UInt16 → Option EMSMode
   | _   => none 
 
 theorem EMSMode.ofRaw?_toRaw (m : EMSMode) : EMSMode.ofRaw? m.toRaw = some m := by 
-  -- shorter proof: cases m <;> rfl
-  unfold ofRaw?
-  cases m with 
-  | selfConsumption => rfl
-  | forced          => rfl
+  cases m <;> rfl
 
 theorem EMSMode.toRaw_of_ofRaw? { v : UInt16 } { m : EMSMode } 
     (h : EMSMode.ofRaw? v = some m) : 
     m.toRaw = v := by 
-  -- shorter proof:
-  -- unfold EMSMode.ofRaw? at h
-  -- split at h <;> cases h <;> rfl
-  unfold EMSMode.ofRaw? at h 
-  split at h 
-  · injection h with what_is_m
-    subst m 
-    rfl
-  · injection h 
-    subst m 
-    rfl
-  · nomatch h
+  unfold EMSMode.ofRaw? at h
+  split at h <;> cases h <;> rfl
 
 /-- Register 13050: what happens in forced mode. -/
 inductive Command 
@@ -65,13 +51,7 @@ theorem Command.ofRaw?_toRaw (c : Command) : (ofRaw? c.toRaw = c) := by
 theorem Command.toRaw_of_ofRaw? {v : UInt16 } {c : Command } 
   (h : Command.ofRaw? v = some c) : (c.toRaw = v) := by 
   unfold ofRaw? at h
-  -- shorter:
-  -- split at h <;> cases h <;> rfl
-  split at h
-  · injection h; subst c; rfl
-  · injection h; subst c; rfl
-  · injection h; subst c; rfl
-  · nomatch h
+  split at h <;> cases h <;> rfl
 
 /-- SH5.0RS rated powder. -/
 def maxForcedPowerW : Nat := 5000
