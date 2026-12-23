@@ -32,5 +32,5 @@ rev = "v1.1.0"
 [[require]]
 name = "transport-std"
 git = "https://github.com/scidonia/sc-http-lean"
-rev = "66c97bf960cb9293062aa178e004fbc670af5afd"
+rev = "v0.27.0"
 subDir = "packages/transport-std"
