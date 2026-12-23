@@ -52,9 +52,6 @@
     unit_dir: "{{ ansible_facts['env']['HOME'] }}/.config/systemd/user"
     backup_dir: "{{ backup_root }}/go-{{ ansible_facts['date_time']['iso8601_basic_short'] }}"
 
-  environment:
-    XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts['user_uid'] }}"
-
   tasks:
     # --- Preflight: change nothing until all of these pass. ---
 
@@ -146,6 +143,7 @@
         - sungrowd-lean-healthcheck.timer
 
     - name: Reload user systemd
+      environment: "{{ user_systemd_env }}"
       ansible.builtin.systemd:
         scope: user
         daemon_reload: true
@@ -156,6 +154,7 @@
     # go as well: the Lean deployment has its own, and two Solcast timers would spend the
     # daily quota twice.
     - name: Stop and disable the Go daemon and its timers
+      environment: "{{ user_systemd_env }}"
       ansible.builtin.systemd:
         name: "{{ item }}"
         scope: user
@@ -194,6 +193,7 @@
     # --- Start the Lean daemon. ---
 
     - name: Enable and restart the Lean daemon
+      environment: "{{ user_systemd_env }}"
       ansible.builtin.systemd:
         name: sungrowd-lean.service
         scope: user
@@ -201,6 +201,7 @@
         state: restarted
 
     - name: Enable and start the Lean timers
+      environment: "{{ user_systemd_env }}"
       ansible.builtin.systemd:
         name: "{{ item }}"
         scope: user

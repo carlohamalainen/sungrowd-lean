@@ -18,9 +18,6 @@
   vars_files:
     - vars.yml
 
-  environment:
-    XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts['user_uid'] }}"
-
   tasks:
     - name: Check the Go daemon's unit is installed
       ansible.builtin.stat:
@@ -37,6 +34,7 @@
     # Disabled too, so a reboot doesn't start it alongside the Go daemon. Skips any unit that
     # was never installed, so this playbook also works if deploy.yml stopped part way.
     - name: Stop and disable the Lean daemon and its timers
+      environment: "{{ user_systemd_env }}"
       ansible.builtin.systemd:
         name: "{{ item.item }}"
         scope: user
@@ -48,6 +46,7 @@
       when: item.stat.exists
 
     - name: Enable and start the Go daemon and its timers
+      environment: "{{ user_systemd_env }}"
       ansible.builtin.systemd:
         name: "{{ item }}"
         scope: user

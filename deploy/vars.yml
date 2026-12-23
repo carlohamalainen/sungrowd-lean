@@ -21,3 +21,8 @@ lean_units:
 
 # Both daemons listen here (SUNGROWD_LISTEN=0.0.0.0:9180 in .env).
 healthz_url: http://127.0.0.1:9180/healthz
+
+# For the systemd tasks (user scope). Not a play-level `environment:`: that also applies to
+# fact gathering, before user_uid exists.
+user_systemd_env:
+  XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts['user_uid'] }}"
