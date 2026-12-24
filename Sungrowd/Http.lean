@@ -160,7 +160,7 @@ def forecastJson (dbPath : System.FilePath) (correction : Correction) (log : Log
 /-- Go's `actualHandler`: `?date=YYYY-MM-DD`, or the last `?days=N` complete days (default 7, at
 most 90), newest first; `null` kWh for a day without data. -/
 def actualJson (p : Prom) (log : Log) (date days : Option String) (nowUnix : Int) :
-    IO (Except (Status × String) Json) := do
+    Async (Except (Status × String) Json) := do
   let dates ← match date with
     | some d => match parseDate? d with
       | some day => pure [day]

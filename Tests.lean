@@ -119,23 +119,41 @@ def httpClientTests : TestM Unit := do
       discard <| c.recv? 65536
       c.send "HTTP/1.1 201 Created\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello".toUTF8
       c.shutdown) fun port => do
-    match ← httpRequest "POST" s!"http://127.0.0.1:{port}/t" (body := some "x") with
+    match ← (httpRequest "POST" s!"http://127.0.0.1:{port}/t" (body := some "x")).block with
     | .ok r    => check "loopback POST" (r.status == 201 && r.body == "hello") s!"{r.status} {r.body}"
     | .error e => check "loopback POST" false e
 
   -- A server that accepts and never answers: the library's own deadline ends the request.
   withListener (fun _ => (IO.sleep 2000 : IO Unit)) fun port => do
     let t0 ← IO.monoMsNow
-    let r ← httpRequest "GET" s!"http://127.0.0.1:{port}/" (timeoutS := 1)
+    let r ← (httpRequest "GET" s!"http://127.0.0.1:{port}/" (timeoutS := 1)).block
     let ms := (← IO.monoMsNow) - t0
     check "silent server times out" (r.toOption.isNone && ms < 3000) s!"{ms} ms"
 
   -- The outer guard, on its own: a stuck action is abandoned, a quick one is returned.
   let t0 ← IO.monoMsNow
-  let stuck ← withTimeout 200 (IO.sleep 1000)
+  let stuck ← (withTimeout 200 (IO.sleep 1000)).block
   let ms := (← IO.monoMsNow) - t0
   check "withTimeout abandons a stuck action" (stuck.isNone && ms < 1000) s!"{ms} ms"
-  check "withTimeout returns a quick result" ((← withTimeout 1000 (pure 3)) == some 3)
+  check "withTimeout returns a quick result" ((← (withTimeout 1000 (pure 3)).block) == some 3)
+
+  -- Many hung requests in flight must not starve the shared pool (the 2026-12-24 outage: two
+  -- were enough on a 2-core host). A listener that never accepts never answers.
+  let hole ← Std.Async.TCP.Socket.Server.mk
+  hole.bind (.v4 ⟨.ofParts 127 0 0 1, 0⟩)
+  hole.listen 8
+  let holePort := (← hole.getSockName).port
+  for _ in [0:32] do
+    discard <| (httpRequest "GET" s!"http://127.0.0.1:{holePort}/" (timeoutS := 3)).asTask
+  withListener (fun c => do
+      discard <| c.recv? 65536
+      c.send "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".toUTF8
+      c.shutdown) fun port => do
+    let t0 ← IO.monoMsNow
+    let r ← (httpRequest "GET" s!"http://127.0.0.1:{port}/").block
+    let ms := (← IO.monoMsNow) - t0
+    check "a request beside 32 hung ones" (r.toOption.map (·.status) == some 200 && ms < 2000)
+      s!"{ms} ms"
 
 def main (args : List String) : IO UInt32 := do
   let ((), r) ← (do storeTests; httpClientTests).run {}

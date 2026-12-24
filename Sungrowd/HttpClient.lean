@@ -1,3 +1,4 @@
+import Std.Sync.Channel
 import TransportStd
 
 /-! # An HTTP(S) client, for ntfy, Prometheus and Solcast
@@ -16,6 +17,8 @@ it ends when the socket call underneath it returns. -/
 
 namespace Sungrowd
 
+open Std Async
+
 structure HttpResponse where
   status : Nat
   body   : String
@@ -23,24 +26,23 @@ structure HttpResponse where
 /-- How long after the library's own deadline the outer guard gives up on a request. -/
 def outerGraceS : Nat := 5
 
-/-- `act`'s result, or `none` if it has not finished within `ms`. `act` runs on its own thread, so
-a blocked `act` cannot hold up the caller; after a timeout it is left to finish on its own (and
-asked to stop, with `IO.cancel`, if it checks). An exception from `act` is rethrown.
+/-- `act`'s result, or `none` if it has not finished within `ms`. `act` runs on its own thread;
+after a timeout it is left to finish on its own (and asked to stop, with `IO.cancel`, if it
+checks). An exception from `act` is rethrown.
 
-The caller polls rather than racing a sleeping timer task: Lean's runtime waits for every task at
-exit, and a timer thread asleep for the whole bound would hold up the daemon's shutdown by as
-long. (An abandoned `act` still does, until its socket call returns.) -/
-def withTimeout (ms : Nat) (act : IO α) : IO (Option α) := do
-  let work ← IO.asTask act (prio := .dedicated)
-  let deadline := (← IO.monoMsNow) + ms
-  while !(← IO.hasFinished work) do
-    if (← IO.monoMsNow) ≥ deadline then
+The wait holds no thread: the shared pool is small (one worker per core), and `Std.Async`
+sockets need it. -/
+def withTimeout (ms : Nat) (act : IO α) : Async (Option α) := do
+  let done ← Std.Channel.new (some 1)
+  let work ← IO.asTask (prio := .dedicated) do
+    discard <| done.trySend (← act.toBaseIO)
+  Selectable.one #[
+    .case done.recvSelector fun
+      | .ok a    => pure (some a)
+      | .error e => throw e,
+    .case (← Selector.sleep (.ofNat ms)) fun _ => do
       IO.cancel work
-      return none
-    IO.sleep 20
-  match work.get with
-  | .ok a    => return some a
-  | .error e => throw e
+      pure none]
 
 /-- Collect a response: its status and whole body. -/
 private partial def drain (ex : TransportStd.Exchange) (status : Nat) (acc : ByteArray) :
@@ -77,7 +79,7 @@ Errors are transport failures (connect, TLS, timeout, …); any HTTP status is a
 caller to judge. -/
 def httpRequest (method url : String) (headers : List (String × String) := [])
     (query : List (String × String) := []) (body : Option String := none) (timeoutS : Nat := 10) :
-    IO (Except String HttpResponse) := do
+    Async (Except String HttpResponse) := do
   let req ← match buildRequest method url headers query body with
     | .ok r    => pure r
     | .error e => return .error e

@@ -15,6 +15,7 @@ to be printed. -/
 
 namespace Sungrowd
 
+open Std Async
 open Lean (Json JsonNumber ToJson toJson)
 open Sungrowd.Policy (unixOfRFC3339 rfc3339OfUnix)
 open Sungrowd.Inverter (brisbaneOffsetS)
@@ -218,7 +219,7 @@ def Store.forecastForDay (s : Store) (day : Int) : IO (Option DayForecast) := do
 /-! ## Fetching -/
 
 /-- Go's `Fetch`: the rooftop site's forecast, raw. 30 s, Go's `FetchSolcast` deadline. -/
-def solcastFetch (resourceId apiKey : String) : IO (Except String String) := do
+def solcastFetch (resourceId apiKey : String) : Async (Except String String) := do
   let url := s!"https://api.solcast.com.au/rooftop_sites/{resourceId}/forecasts?format=json"
   match ← httpRequest "GET" url (headers := [("Authorization", s!"Bearer {apiKey}")]) (timeoutS := 30) with
   | .error e => return .error e
@@ -228,7 +229,7 @@ def solcastFetch (resourceId apiKey : String) : IO (Except String String) := do
 
 /-- Go's `FetchSolcast`: download, parse and store the forecast; the new download's id. -/
 def Store.fetchSolcast (s : Store) (log : Log) (resourceId apiKey : String) :
-    IO (Except String Int64) := do
+    Async (Except String Int64) := do
   log.debug "fetching solcast forecast" [("resource_id", resourceId)]
   let raw ← match ← solcastFetch resourceId apiKey with
     | .ok raw  => pure raw

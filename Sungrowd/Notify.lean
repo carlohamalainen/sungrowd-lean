@@ -107,7 +107,7 @@ def Ntfy.ofEnv : IO (Option Ntfy) := do
 
 /-- Go's `Publish`: POST `body` to the topic with ntfy's headers, a 10 s timeout, and log the
 outcome. Never throws. -/
-def Ntfy.publish (n : Ntfy) (log : Log) (title priority tags body : String) : IO Unit := do
+def Ntfy.publish (n : Ntfy) (log : Log) (title priority tags body : String) : Async Unit := do
   match ← httpRequest "POST" s!"{n.server}/{n.topic}" (body := some body)
       (headers := [("Title", title), ("Priority", priority), ("Tags", tags)]) with
   | .error e => log.error "ntfy: publish failed" [("title", title), ("err", e)]
@@ -141,10 +141,10 @@ def watchStaleness (shared : IO.Ref Shared) (log : Log) (n : Option Ntfy) (thres
         | some t => s!"No fresh Modbus read for {goDuration (now - t).toNat}"
         | none   => "No successful Modbus read since the daemon started"
       if let some err := s.lastReadErr then detail := detail ++ s!" (last error: {err})"
-      n.publish log "sungrowd: inverter data STALE" "high" "warning,zap" detail
+      (n.publish log "sungrowd: inverter data STALE" "high" "warning,zap" detail).block
     | .recovered =>
-      n.publish log "sungrowd: inverter data recovered" "default" "white_check_mark"
-        s!"Fresh Modbus reads again after {goDuration (now - w.staleSince).toNat} of stale data."
+      (n.publish log "sungrowd: inverter data recovered" "default" "white_check_mark"
+        s!"Fresh Modbus reads again after {goDuration (now - w.staleSince).toNat} of stale data.").block
     | .none => pure ()
 
 end Sungrowd

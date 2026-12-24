@@ -237,11 +237,11 @@ def socChart (yesterday today : Array (Nat × Dec)) (nowMin : Nat) : String := I
   == "<polyline points=\"0.0,40.0 140.0,0.0\" class=\"soc-today\"/>"
 
 /-- Go's `renderSOCHistory`: yesterday's and today's SOC. -/
-def renderSOCHistory (prom : Option Prom) (log : Log) (nowUnix : Int) : IO String := do
+def renderSOCHistory (prom : Option Prom) (log : Log) (nowUnix : Int) : Async String := do
   let some p := prom
     | return "<div id=\"soc-history\"><p class=\"empty\">set SUNGROWD_PROMETHEUS_URL to see SOC history</p></div>"
   let today := brisbaneDay nowUnix
-  let curve (day : Int) (label : String) : IO (Array (Nat × Dec)) := do
+  let curve (day : Int) (label : String) : Async (Array (Nat × Dec)) := do
     match ← (p.socCurve day nowUnix).run with
     | .ok c    => pure c
     | .error e => log.warn "ui soc curve" [("day", label), ("err", e)]; pure #[]
@@ -268,7 +268,7 @@ def percentOf (a b : Dec) : String :=
 
 /-- Go's `renderCompare`: the last five days' forecast against actual generation. -/
 def renderCompare (prom : Option Prom) (corrected : Bool) (nowUnix : Int)
-    (forecast : Int → IO (Option ForecastTotals) := fun _ => pure none) : IO String := do
+    (forecast : Int → IO (Option ForecastTotals) := fun _ => pure none) : Async String := do
   let some p := prom
     | return "<div id=\"compare\"><p class=\"empty\">set SUNGROWD_PROMETHEUS_URL to see actuals</p></div>"
   let mut b := "<div id=\"compare\">"
@@ -352,7 +352,7 @@ def forecastFor (store : Store) (correction : Correction) (day : Int) : IO (Opti
 /-- Go's `renderForecast`: today and tomorrow, each day's kWh, peak and P50 curve, on a shared
 y-scale; today with its actual generation so far, when Prometheus is configured. -/
 def renderForecast (store : Store) (prom : Option Prom) (correction : Correction) (log : Log)
-    (nowUnix : Int) : IO String := do
+    (nowUnix : Int) : Async String := do
   let today := brisbaneDay nowUnix
   let reqs := [("Today", today), ("Tomorrow", today + 1)]
   let mut days := #[]
