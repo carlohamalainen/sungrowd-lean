@@ -1,4 +1,4 @@
-# Builds a static linux/amd64 `sungrowd` binary (pass --platform linux/amd64). Used by deploy.yml:
+# Builds a linux/amd64 `sungrowd` binary (pass --platform linux/amd64). Used by deploy.yml:
 #
 #   docker build --platform linux/amd64 -f deploy/Dockerfile --output type=local,dest=build .
 #
@@ -27,12 +27,14 @@ WORKDIR /src
 
 COPY . .
 
-# lake links against Lean's shared glibc stubs; relink statically (see static-relink.sh).
-# `! ldd` fails the build if the result is still dynamically linked. Running the binary with
-# no environment checks it starts: it exits 2 asking for SUNGROWD_WINET_HOST.
+# lake links everything statically except glibc, against Lean's old glibc stubs (GLIBC_2.25 at
+# most), so it runs on any newer glibc, and DNS uses the host's own NSS modules. A static glibc
+# loads those too, and crashes (SIGFPE) when they are from another glibc version.
+# The checks: nothing but glibc is dynamic, and run with no environment it exits 2 asking for
+# SUNGROWD_WINET_HOST.
 RUN lake build sungrowd \
- && deploy/static-relink.sh .lake/build/bin/sungrowd.rsp /sungrowd-linux-amd64 \
- && ! ldd /sungrowd-linux-amd64 \
+ && strip -o /sungrowd-linux-amd64 .lake/build/bin/sungrowd \
+ && ! ldd /sungrowd-linux-amd64 | grep -vE '^\s*(linux-vdso|/lib64/ld-linux-x86-64|lib(c|m|pthread|dl|rt)\.so)' \
  && { env -i /sungrowd-linux-amd64; test $? -eq 2; }
 
 FROM scratch

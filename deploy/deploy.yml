@@ -3,7 +3,8 @@
 #
 #   ansible-playbook -i deploy/inventory.yml deploy/deploy.yml
 #
-# 1. Build a static linux/amd64 binary on this machine, in Docker (deploy/Dockerfile).
+# 1. Build a linux/amd64 binary on this machine, in Docker (deploy/Dockerfile), and check it
+#    can make an HTTPS request from homelab (`check-https`) before changing anything there.
 # 2. Install it and its files into lean_dest, while the Go daemon is still running.
 # 3. Stop and disable the Go daemon and its timers.
 # 4. With the Go daemon stopped, back up the Go deployment's database and schedule.json.
@@ -32,7 +33,7 @@
       register: env_file
       failed_when: not env_file.stat.exists
 
-    - name: Build a static linux/amd64 binary in Docker
+    - name: Build a linux/amd64 binary in Docker
       ansible.builtin.command:
         cmd: >-
           docker build --platform linux/amd64 -f deploy/Dockerfile
@@ -80,11 +81,43 @@
       failed_when: not go_schedule.stat.exists
 
     # The daemon makes its HTTPS requests (Solcast, ntfy) in-process, with OpenSSL linked into the
-    # static binary. sungrowd-lean.service points it at this CA bundle (SSL_CERT_FILE), the path on
+    # binary. sungrowd-lean.service points it at this CA bundle (SSL_CERT_FILE), the path on
     # Debian and Ubuntu; on another distribution, set SSL_CERT_FILE in .env to its bundle instead.
     - name: Check the CA bundle the daemon's OpenSSL is pointed at exists
       ansible.builtin.shell: test -s /etc/ssl/certs/ca-certificates.crt
       changed_when: false
+
+    # The new binary, run here before anything changes: DNS (this host's NSS modules), TLS and the
+    # CA bundle. check-https's default URL needs no key, so it costs no Solcast quota.
+    - name: Check HTTPS from the new binary on this host
+      block:
+        - name: Make a temporary path for the new binary
+          ansible.builtin.tempfile:
+            suffix: .sungrowd
+          register: new_binary
+
+        - name: Upload the new binary there
+          ansible.builtin.copy:
+            src: "{{ repo_dir }}/build/sungrowd-linux-amd64"
+            dest: "{{ new_binary.path }}"
+            mode: "0755"
+
+        - name: Run check-https with it
+          ansible.builtin.command: "{{ new_binary.path }} check-https"
+          environment:
+            SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
+          register: check_https
+          changed_when: false
+
+        - name: Show the check-https result
+          ansible.builtin.debug:
+            msg: "{{ check_https.stdout }}"
+      always:
+        - name: Remove the temporary binary
+          ansible.builtin.file:
+            path: "{{ new_binary.path }}"
+            state: absent
+          when: new_binary.path is defined
 
     # The Go playbook enables this with sudo; it should already be on.
     - name: Check lingering is enabled, so user units run without a login

@@ -82,7 +82,21 @@ def usage : String := "usage:
   sungrowd write forced charge|discharge <watts> [--dry-run]
   sungrowd tick <intent.json> [--state <state.json>] [--apply]
                                              decide once from a schedule or intent file
-  sungrowd run [--apply]                     the daemon: tick every 5 s, serve /metrics and /healthz"
+  sungrowd run [--apply]                     the daemon: tick every 5 s, serve /metrics and /healthz
+  sungrowd check-https [<url>]               one GET (default Solcast, no key): DNS, TLS, CA bundle"
+
+/-- Needs no key, so checking against it costs no Solcast quota. -/
+def checkHttpsDefault : String := "https://api.solcast.com.au/"
+
+/-- Exit 0 on any HTTP response, 1 on a transport error. Needs no inverter settings. -/
+def checkHttpsMain (url : String) : IO UInt32 := do
+  match ← (httpRequest "GET" url).block with
+  | .ok r =>
+    IO.println s!"{url}: HTTP {r.status}"
+    return 0
+  | .error e =>
+    IO.eprintln s!"error: {url}: {e}"
+    return 1
 
 def controlMain (host : String) (port : UInt16) (debug : Bool) : IO UInt32 := do
   match ← (withClient host port debug readControl).run.block with
@@ -294,6 +308,12 @@ def runMain (host : String) (port : UInt16) (debug : Bool) (args : RunArgs) : IO
   return 0
 
 def main (args : List String) : IO UInt32 := do
+  if let "check-https" :: rest := args then
+    match rest with
+    | []    => return ← checkHttpsMain checkHttpsDefault
+    | [url] => return ← checkHttpsMain url
+    | _     => IO.eprintln usage; return 2
+
   let some host ← IO.getEnv hostEnvVar
     | IO.eprintln s!"error: {hostEnvVar} is not set (expected the inverter's IP or hostname)"
       return 2
