@@ -5,13 +5,14 @@
 # The context is the repository root (see Dockerfile.dockerignore). The result is
 # build/sungrowd-linux-amd64.
 
-FROM ubuntu:24.04 AS build
+FROM debian:trixie AS build
 
 # gcc: leansqlite compiles SQLite's C source with the system `cc`. libssl-dev: the HTTP client's TLS
 # (sc-tls-lean) compiles against OpenSSL's headers. It links the static OpenSSL 3.6 that ships in
-# Lean's toolchain (lib/libssl.a, first on the link path), not Ubuntu's: OpenSSL 3 keeps its ABI
-# within 3.x, so 3.0 headers are fine. That OpenSSL's CA path is a /nix/store directory, so the
-# daemon needs SSL_CERT_FILE at run time (see sungrowd-lean.service).
+# Lean's toolchain (lib/libssl.a, first on the link path), not Debian's: OpenSSL 3 keeps its ABI
+# within 3.x, so older headers are fine, but sc-tls needs at least 3.5 (trixie has 3.5). That
+# OpenSSL's CA path is a /nix/store directory, so the daemon needs SSL_CERT_FILE at run time (see
+# sungrowd-lean.service).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl git gcc libc6-dev libssl-dev \
  && rm -rf /var/lib/apt/lists/*
