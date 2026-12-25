@@ -27,7 +27,7 @@ Tick the boxes as you go (`- [x]`). Write anything you find under **Notes** in e
 
 ```
 lake build        # compiles everything, runs every #guard and checks every proof
-lake test         # the IO tests (database), 13 checks
+lake test         # the IO tests (database, HTTP client), 18 checks
 ```
 
 Both should be clean: no errors, no warnings, no `sorry`. A quick self-check:
@@ -81,7 +81,7 @@ Sungrowd.Registers   Sungrowd.Control ← Sungrowd.Policy ← Sungrowd.Intent �
 | [7. Store](#part-7-the-database) | `Store.lean`, `Tests.lean` | 240 | `internal/store` |
 | [8. Daemon](#part-8-the-daemon) | `Daemon.lean`, `Log.lean`, `runMain` | 450 | `server.go` `Run`/`handle`, `main.go` |
 | [9. HTTP API](#part-9-the-http-api) | `Http.lean` | 315 | `main.go` handlers |
-| [10. Outbound HTTP, alerts](#part-10-outbound-http-and-alerts) | `HttpClient.lean`, `Notify.lean` | 220 | `internal/notify` |
+| [10. Outbound HTTP, alerts](#part-10-outbound-http-and-alerts) | `HttpClient.lean`, `Notify.lean` | 260 | `internal/notify` |
 | [11. Actuals](#part-11-prometheus-actuals-and-formatting) | `Prometheus.lean`, `Format.lean` | 290 | `internal/promquery`, `server.go` |
 | [12. Solcast](#part-12-solcast) | `Solcast.lean` | 245 | `internal/solcast` |
 | [13. Web UI](#part-13-the-web-ui) | `Ui.lean`, `ui/` | 660 + page | `ui.go`, `index.html` |
@@ -345,8 +345,8 @@ Check:
       change.
 - [ ] One-way port: we read Go's `state_json` but write ours, so Go can't use the database
       afterwards. That was your decision; the README says so.
-- [ ] `Tests.lean`: what the 13 checks cover (fresh database, Go's row, a bad row, save/load,
-      update, control-write rows, reopening).
+- [ ] `Tests.lean`: what its 13 database checks cover (fresh database, Go's row, a bad row,
+      save/load, update, control-write rows, reopening). Its 5 HTTP client checks are in Part 10.
 
 **Notes**
 
@@ -421,28 +421,66 @@ the fake inverter.
 
 ## Part 10: outbound HTTP and alerts
 
-**Files:** `Sungrowd/HttpClient.lean` (67), `Sungrowd/Notify.lean` (150).
+**Files:** `Sungrowd/HttpClient.lean` (108), `Sungrowd/Notify.lean` (150), and `check-https` in
+`Main.lean`.
 
-**What:** `Std` has no HTTP client yet, so `httpRequest` runs `curl`, giving it the whole
-request on stdin as a config file (`--config -`). That keeps the Solcast key out of `ps`. It's
-the only subprocess in the program. `Notify.lean` ports Go's staleness watcher and ntfy
-pushes.
+**What:** `Std` has an HTTP server but no client (and no TLS), so `httpRequest` uses
+sc-http-lean's `transport-std`: HTTP/1.1 over `Std.Async` sockets, with TLS from sc-tls-lean
+(OpenSSL), in-process. There is no subprocess, so the Solcast key is never on a command line.
+Everything that talks HTTP goes through `httpRequest`: ntfy, Prometheus, Solcast and
+`check-https`. `Notify.lean` ports Go's staleness watcher and ntfy pushes.
+
+Each request has two bounds: the library's own `deadline` and `connectTimeout` (`timeoutS`),
+and behind them `withTimeout`, `outerGraceS` (5 s) later, because the library has been seen to
+sit in a connect well past its bound. When the outer guard fires, the request's thread is
+abandoned (Lean can't preempt it) and its `Cancel` is signalled.
+
+`httpRequest` is `Async`, and so are its callers: the HTTP handlers and the UI's streams run on
+Lean's shared task pool, one worker per core, and the client's sockets need that pool too.
+Nothing on that path may block a worker. On 2026-12-24 it did: `withTimeout` polled with
+`IO.sleep`, two slow requests (Solcast and a UI Prometheus query) took both of homelab's
+workers, and `/healthz` and the inverter loop stalled until the outer guard fired. `Async`
+accepts any `IO` action silently (`MonadLift`), so the types didn't flag it.
+
+The OpenSSL linked in is the static one in Lean's toolchain, whose built-in CA path is a
+`/nix/store` directory. sc-tls (v0.8) also tries the usual distribution bundles, and
+`sungrowd-lean.service` sets `SSL_CERT_FILE` as well.
+
+This file was rewritten (curl to sc-http-lean, 2026-12-11) and fixed (2026-12-24) after this
+guide was first written; read it with the suspicion the intro asks for.
 
 Check:
 
-- [ ] `curlQuote` (line 16) escapes everything curl's config syntax needs (backslash, quote,
-      newline, CR, tab). A value with other control characters?
-- [ ] `httpRequest` reads stdout fully, then stderr. If curl ever wrote more than a pipe buffer
-      (64 KiB) to stderr before finishing stdout, this would deadlock; in practice curl writes a
-      line. Is that acceptable?
-- [ ] Every caller sets a timeout (10 s, or 30 s for Solcast).
+- [ ] `withTimeout` (line 35) waits with `Selectable.one` (a channel against `Selector.sleep`),
+      never `IO.sleep` or `IO.wait`, so it holds no pool worker. The request itself runs on a
+      `.dedicated` thread.
+- [ ] Nothing else on an `Async` path blocks: look for `IO.sleep`, `IO.wait`, `.block` and
+      `Task.get` in files that `open Std Async`. Each `.block` should be on a thread of its own
+      (the main thread, the staleness watcher, the CLI).
+- [ ] An abandoned request keeps its dedicated thread until its socket call returns, and Lean
+      waits for it at exit. In practice the library's deadline ends it. Acceptable?
+- [ ] `buildRequest` (line 59) rejects a bad URL, method or header value (CR/LF injection), and
+      adds a `User-Agent`.
+- [ ] `drain` (line 48) reads the whole body into memory, with no size cap. Fine for Prometheus
+      and Solcast responses?
+- [ ] Every caller has a timeout: 10 s by default, 30 s for Solcast.
+- [ ] Any HTTP status is a response, for the caller to judge: Prometheus and Solcast reject
+      anything but 200, ntfy anything outside 2xx.
+- [ ] Certificates are verified: a self-signed one is `untrustedCa`, a wrong host
+      `hostnameMismatch`. (Checked by hand against badssl.com, not in the tests.)
+- [ ] `check-https` (`Main.lean:93`) needs no inverter settings and no API key, and exits 0 on
+      any HTTP response, 1 on a transport error. `deploy.yml` runs it on homelab with the new
+      binary before changing anything.
 - [ ] `Watcher.observe` (line 34) against Go's `watcher.go`; `observe_alternates` proves
       alerts alternate (never two "stale" without a "recovered").
 - [ ] Without `SUNGROWD_NTFY_TOPIC` nothing is sent.
-- [ ] If you find a native HTTP client library, this file is the only place to change.
 
-Evidence: Go's three watcher tests as `#guard`s; the theorem; tested against a fake ntfy
-server (stale, recovered, unreachable, disabled).
+Evidence: 3 `#guard`s on `buildRequest`; Go's three watcher tests as `#guard`s; the theorem.
+`lake test` runs the client against loopback servers: a POST, a silent server that times out,
+`withTimeout` on its own, and a request beside 32 hung ones, which must finish within 2 s (the
+regression test for 2026-12-24: with the old `withTimeout` it took 32 s, and 128 s with
+`LEAN_NUM_THREADS=2`). The watcher was tested against a fake ntfy server (stale, recovered,
+unreachable, disabled); that test predates the switch from curl.
 
 **Notes**
 
@@ -521,12 +559,12 @@ Check:
       characters `—`, `–`, `·`, `→`, `×`.
 - [ ] The actions reach the database through the same `updateIntent` as the API, and say what
       Go says on success and failure.
-- [ ] Each SSE stream opens its own database connection, and runs Prometheus queries as curl
-      processes: 2 every 10 s and up to 10 a minute per open page.
+- [ ] Each SSE stream opens its own database connection, and makes Prometheus queries (with
+      `httpRequest`): 2 every 10 s and up to 10 a minute per open page.
 - [ ] `readSignals` (SDK) reads the request body without a size limit, unlike the API's 64 KiB.
 - [ ] "Disable" removes the window; Go kept a disabled window's fields.
-- [ ] **Not yet tried in a browser.** Everything was checked with curl. Open it and click
-      through each button.
+- [ ] Tried in a browser on homelab on 2026-12-24: editing and restoring the schedule, force
+      charge (1 kW), stop and resume each wrote the expected registers. "Disable" wasn't tried.
 
 Evidence: 3 `#guard`s here, plus `Format`'s; the forecast panel and sparkline cross-checked
 against Go on real data.
@@ -541,7 +579,9 @@ against Go on real data.
       docstring.
 - [ ] `scripts/yaml_to_json.py`: the one-off conversion of the Home Assistant YAML.
 - [ ] `samples/*.json`: our intent format.
-- [ ] `lakefile.toml`: leansqlite `v4.36.0`, datastar `v1.1.0`, both pinned to tags.
+- [ ] `lakefile.toml`: leansqlite `v4.36.0`, datastar `v1.1.0` and transport-std (sc-http-lean)
+      `v0.27.0`, all pinned to tags. transport-std brings in sc-tls `v0.8.0`, which needs OpenSSL 3.5
+      headers to build (see `deploy/Dockerfile`).
 - [ ] `README.md` against the code: settings and their defaults, endpoints, the migration note.
 - [ ] `.gitignore` includes the database's `-wal` and `-shm` files.
 
@@ -563,7 +603,7 @@ against Go on real data.
 | Solcast credentials | required at startup | optional | runs without Solcast |
 | `/diag` | Go's diagnostics shape | our own | different state |
 | `%.Nf` rounding | nearest float | exact, half away from zero | no floats in display code |
-| HTTP client | Go's `net/http` | `curl` | no client in Lean's `Std` yet |
+| HTTP client | Go's `net/http` | sc-http-lean (`transport-std`), in-process | no client in Lean's `Std` yet |
 | WiNet dongle reboot | yes | not ported | rarely used |
 
 ## Appendix B: the checks behind it
@@ -574,7 +614,7 @@ against Go on real data.
 - **`#guard`s** (about 165), run on every build: Codec 19, Examples 14, Control 7, Policy 26,
   Intent 25, Inverter 8, Log 6, Http 19, Notify 4, Format 19, Solcast 5, Ui 3, and a few
   others.
-- **`lake test`**: 13 database checks.
+- **`lake test`**: 18 checks, 13 on the database and 5 on the HTTP client.
 - **Manual tests**, not repeatable from the repo: fakes for the inverter (in the repo), ntfy
   and Prometheus (not in the repo); the Go cross-checks; your runs against the real inverter.
 
